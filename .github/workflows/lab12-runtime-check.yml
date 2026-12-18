@@ -1,0 +1,40 @@
+name: Lab 12 runtime check
+on:
+  push:
+    branches: [lab12-runtime-check]
+permissions: {}
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check KVM and install the pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y containernetworking-plugins
+          test -x /opt/cni/bin/loopback
+          curl -fsSL --retry 2 -o nerdctl.tgz https://github.com/containerd/nerdctl/releases/download/v2.3.1/nerdctl-2.3.1-linux-amd64.tar.gz
+          echo 'd293409b8f4efe445f3dfa3cb9f75aaca9eec4d6189b3527924507e5bbd64f56  nerdctl.tgz' | sha256sum -c
+          sudo tar -xzf nerdctl.tgz -C /usr/local/bin nerdctl
+          curl -fsSL --retry 2 -o kata.tar.zst https://github.com/kata-containers/kata-containers/releases/download/4.1.0/kata-go-static-4.1.0-amd64.tar.zst
+          echo '8b32080424c884238ee8d52060fdfd060fbe2b5fdfa4eb9ff2772b382b432b55  kata.tar.zst' | sha256sum -c
+          sudo tar --zstd -xf kata.tar.zst -C /
+          sudo ln -sf /opt/kata/bin/containerd-shim-kata-v2 /usr/local/bin/containerd-shim-kata-v2
+          sudo systemctl start containerd
+          cat /opt/kata/VERSION
+          sudo nerdctl --namespace lab12 pull alpine:3.20
+      - name: Record kernel and privileged device metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          for rt in runc kata; do
+            run=(sudo timeout 90 nerdctl --namespace lab12 run --rm --net none --runtime "io.containerd.$rt.v2")
+            echo "== $rt kernel =="
+            "${run[@]}" alpine:3.20 uname -r
+            echo "== $rt privileged metadata, no host mounts =="
+            "${run[@]}" --privileged alpine:3.20 sh -ec 'ls -1 /dev | wc -l; grep ^CapEff /proc/1/status'
+          done
